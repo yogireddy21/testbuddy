@@ -1,0 +1,89 @@
+# Local / CI infrastructure for TestBuddy.
+# Passwords come from your shell or a local .env — fallbacks below are
+# throwaway local-dev values only, never for deployment.
+services:
+  mongo:
+    image: mongo:7.0.14
+    ports: ["27017:27017"]
+    volumes: [mongo-data:/data/db]
+
+  redis:
+    image: redis:7.4.1-alpine
+    ports: ["6379:6379"]
+
+  postgres:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_DB: ${PGDATABASE:-testbuddy}
+      POSTGRES_USER: ${PGUSER:-testbuddy}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-testbuddy_local_dev}
+    ports: ["5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-testbuddy}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13.7-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-testbuddy}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-testbuddy_local_dev}
+    ports: ["5672:5672", "15672:15672"]
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build:
+      context: ./backend
+    profiles: ["app"]
+    environment:
+      PORT: 8080
+      mongo_url: mongodb://mongo:27017/testbuddy
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET before starting the app profile}
+      REDIS_ENABLED: "true"
+      REDIS_HOST: redis
+      POSTGRES_ENABLED: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-testbuddy}
+      PGUSER: ${PGUSER:-testbuddy}
+      PGPASSWORD: ${PGPASSWORD:-testbuddy_local_dev}
+      RABBITMQ_ENABLED: "true"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-testbuddy}:${RABBITMQ_PASSWORD:-testbuddy_local_dev}@rabbitmq:5672
+    ports: ["8080:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./backend
+    profiles: ["app"]
+    command: ["node", "workers/evaluationWorker.js"]
+    environment:
+      mongo_url: mongodb://mongo:27017/testbuddy
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET before starting the app profile}
+      POSTGRES_ENABLED: "true"
+      PGHOST: postgres
+      PGDATABASE: ${PGDATABASE:-testbuddy}
+      PGUSER: ${PGUSER:-testbuddy}
+      PGPASSWORD: ${PGPASSWORD:-testbuddy_local_dev}
+      RABBITMQ_ENABLED: "true"
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-testbuddy}:${RABBITMQ_PASSWORD:-testbuddy_local_dev}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  mongo-data:
+  postgres-data:
+  rabbitmq-data:

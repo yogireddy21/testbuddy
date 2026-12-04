@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 
 const DisplayResult = () => {
     const [roomID, setRoomID] = useState('');
     const [leaderboard, setLeaderboard] = useState([]);
+    const [live, setLive] = useState(false);
+    const sourceRef = useRef(null);
 
     const handleFetchLeaderboard = () => {
         axios.get(`${import.meta.env.VITE_API_BASE_URL}api/user/leaderboard/${roomID}`)
@@ -12,6 +14,36 @@ const DisplayResult = () => {
             })
             .catch(error => console.error('Error fetching leaderboard:', error));
     };
+
+    // Live mode: Server-Sent Events push the fresh board on every score
+    // change (sub-second for the whole room). Falls back silently to the
+    // manual fetch above when the stream cannot be opened.
+    const toggleLive = () => {
+        if (sourceRef.current) {
+            sourceRef.current.close();
+            sourceRef.current = null;
+            setLive(false);
+            return;
+        }
+        if (!roomID) return;
+        const source = new EventSource(
+            `${import.meta.env.VITE_API_BASE_URL}api/user/leaderboard/${roomID}/stream`
+        );
+        source.addEventListener('leaderboard', (event) => {
+            try {
+                setLeaderboard(JSON.parse(event.data).results || []);
+            } catch (err) {
+                console.error('Bad leaderboard event:', err);
+            }
+        });
+        source.onerror = () => console.error('Leaderboard stream interrupted');
+        sourceRef.current = source;
+        setLive(true);
+    };
+
+    useEffect(() => () => {
+        if (sourceRef.current) sourceRef.current.close();
+    }, []);
 
     return (
         <div className="min-h-screen flex flex-col bg-black p-8">
@@ -28,6 +60,12 @@ const DisplayResult = () => {
                     className="ml-4 py-2 px-4 bg-blue-500 text-white rounded-lg hover:bg-blue-600"
                 >
                     Fetch Leaderboard
+                </button>
+                <button
+                    onClick={toggleLive}
+                    className={`ml-4 py-2 px-4 text-white rounded-lg ${live ? 'bg-red-500 hover:bg-red-600' : 'bg-green-600 hover:bg-green-700'}`}
+                >
+                    {live ? 'Stop Live' : 'Go Live'}
                 </button>
             </div>
 
